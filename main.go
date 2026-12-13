@@ -7,10 +7,11 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/log"
+	"charm.land/log/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
@@ -31,10 +32,14 @@ func main() {
 
 	prometheus.MustRegister(ping.Gauge)
 
+	// Serialized so concurrent scrapes can't interleave Gauge.Reset with another scrape's writes.
+	var scrapeMu sync.Mutex
+	metricsHandler := promhttp.Handler()
 	http.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-		results := ping.QueryAll(store.Snapshot())
-		ping.ApplyToGauge(results)
-		promhttp.Handler().ServeHTTP(w, r)
+		scrapeMu.Lock()
+		defer scrapeMu.Unlock()
+		ping.ApplyToGauge(ping.QueryAll(store.Snapshot()))
+		metricsHandler.ServeHTTP(w, r)
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -43,7 +48,7 @@ func main() {
 	if config.GetEnv("QUEUE_ENABLED", "false") == "true" {
 		producer, err := buildProducer(store)
 		if err != nil {
-			log.Fatalf("queue producer disabled: %v", err)
+			log.Fatalf("queue producer: %v", err)
 		}
 		go producer.Run(ctx)
 		log.Info("queue producer started", "interval", producer.Interval, "source", producer.Source)
@@ -55,7 +60,7 @@ func main() {
 	server := &http.Server{Addr: httpBindAddr}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error(err, "error starting HTTP server")
+			log.Error("error starting HTTP server", "err", err)
 			stop()
 		}
 	}()
@@ -65,28 +70,16 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Error("http shutdown error: " + err.Error())
+		log.Error("http shutdown error", "err", err)
 	}
 }
 
 func buildProducer(store *config.Store) (*queue.Producer, error) {
-	source := os.Getenv("QUEUE_SOURCE")
-	token := os.Getenv("CLOUDFLARE_API_TOKEN")
-	accountID := os.Getenv("CLOUDFLARE_ACCOUNT_ID")
-	queueID := os.Getenv("CLOUDFLARE_QUEUE_ID")
-
-	missing := []string{}
-	if source == "" {
-		missing = append(missing, "QUEUE_SOURCE")
-	}
-	if token == "" {
-		missing = append(missing, "CLOUDFLARE_API_TOKEN")
-	}
-	if accountID == "" {
-		missing = append(missing, "CLOUDFLARE_ACCOUNT_ID")
-	}
-	if queueID == "" {
-		missing = append(missing, "CLOUDFLARE_QUEUE_ID")
+	var missing []string
+	for _, key := range []string{"QUEUE_SOURCE", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_QUEUE_ID"} {
+		if os.Getenv(key) == "" {
+			missing = append(missing, key)
+		}
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("missing required env vars: %v", missing)
@@ -112,11 +105,11 @@ func buildProducer(store *config.Store) (*queue.Producer, error) {
 	}
 
 	return &queue.Producer{
-		Source:       source,
+		Source:       os.Getenv("QUEUE_SOURCE"),
 		Interval:     interval,
 		DrainPerTick: drainPerTick,
 		Store:        store,
-		Client:       queue.NewClient(accountID, queueID, token),
+		Client:       queue.NewClient(os.Getenv("CLOUDFLARE_ACCOUNT_ID"), os.Getenv("CLOUDFLARE_QUEUE_ID"), os.Getenv("CLOUDFLARE_API_TOKEN")),
 		Spool:        spool,
 	}, nil
 }

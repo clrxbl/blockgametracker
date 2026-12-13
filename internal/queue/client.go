@@ -36,17 +36,12 @@ type pushBody struct {
 	ContentType string `json:"content_type"`
 }
 
-// Push sends a single message to the queue. The body is base64-encoded and
-// sent with content_type=bytes so the consumer receives the raw flatbuffers
-// payload. Returns an error on any non-2xx response or transport failure.
+// Push sends a single message to the queue. Returns an error on any non-2xx
+// response or transport failure.
 func (c *Client) Push(ctx context.Context, payload []byte) error {
-	base := c.BaseURL
-	if base == "" {
-		base = defaultBaseURL
-	}
 	url := fmt.Sprintf(
 		"%s/client/v4/accounts/%s/queues/%s/messages",
-		base, c.AccountID, c.QueueID,
+		c.BaseURL, c.AccountID, c.QueueID,
 	)
 
 	// content_type=text with a base64 string body. The Cloudflare HTTP API

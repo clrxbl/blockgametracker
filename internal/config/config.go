@@ -2,11 +2,12 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"sync"
 
-	"github.com/charmbracelet/log"
+	"charm.land/log/v2"
 	"github.com/fsnotify/fsnotify"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type Server struct {
@@ -53,7 +54,10 @@ func (s *Store) Load(path string) error {
 	return nil
 }
 
+// Watch observes the parent directory because editors and bind mounts often
+// replace the file via rename, which drops a watch placed on the file itself.
 func (s *Store) Watch(path string) {
+	path = filepath.Clean(path)
 	go func() {
 		watcher, err := fsnotify.NewWatcher()
 		if err != nil {
@@ -66,7 +70,7 @@ func (s *Store) Watch(path string) {
 			}
 		}()
 
-		if err := watcher.Add(path); err != nil {
+		if err := watcher.Add(filepath.Dir(path)); err != nil {
 			log.Error("unable to hot reload configuration: " + err.Error())
 			return
 		}
@@ -77,7 +81,10 @@ func (s *Store) Watch(path string) {
 				if !ok {
 					return
 				}
-				if event.Has(fsnotify.Write) {
+				if filepath.Clean(event.Name) != path {
+					continue
+				}
+				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
 					log.Info("detected config file change, reloading")
 					if err := s.Load(path); err != nil {
 						log.Error("failed to reload config: " + err.Error())
@@ -87,7 +94,7 @@ func (s *Store) Watch(path string) {
 				if !ok {
 					return
 				}
-				log.Error("error while watching config file: ", err.Error())
+				log.Error("error while watching config file", "err", err)
 			}
 		}
 	}()

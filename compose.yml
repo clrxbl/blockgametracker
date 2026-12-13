@@ -10,3 +10,4 @@ services:
     restart: unless-stopped
     volumes:
       - ./config:/config:ro
+      - ./spool:/app/spool

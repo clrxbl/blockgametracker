@@ -1,6 +1,8 @@
 package queue
 
 import (
+	"math"
+
 	flatbuffers "github.com/google/flatbuffers/go"
 
 	pb "mcstatus-exporter/blockgametracker_protocol/ping"
@@ -35,7 +37,8 @@ func EncodeBatch(source string, results []ping.Result) []byte {
 		pb.PingAddPlatform(builder, platformFor(r.Edition))
 		pb.PingAddAsNumber(builder, r.ASNum)
 		pb.PingAddAsName(builder, asNameOff)
-		if r.PlayerCount != nil {
+		// Some servers report negative counts; leave player_count null rather than wrapping to ~4.29 billion.
+		if r.PlayerCount != nil && *r.PlayerCount >= 0 && *r.PlayerCount <= math.MaxUint32 {
 			pb.PingAddPlayerCount(builder, uint32(*r.PlayerCount))
 		}
 		pingOffsets = append(pingOffsets, pb.PingEnd(builder))

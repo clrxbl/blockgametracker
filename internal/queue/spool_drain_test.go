@@ -66,18 +66,12 @@ func TestDrainAfterSuccessfulPush(t *testing.T) {
 }
 
 func TestDrainStopsOnFailureToPreserveOrder(t *testing.T) {
-	var fail atomic.Bool
-	fail.Store(false)
 	var calls int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := atomic.AddInt32(&calls, 1)
 		// Fail the second push to verify the drain stops there.
 		if n == 2 {
-			http.Error(w, `{"success":false}`, 502)
-			return
-		}
-		if fail.Load() {
 			http.Error(w, `{"success":false}`, 502)
 			return
 		}

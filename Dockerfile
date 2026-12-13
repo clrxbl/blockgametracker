@@ -1,4 +1,4 @@
-FROM golang:1.25 AS build
+FROM golang:1.27-trixie AS build
 
 WORKDIR /work
 
@@ -9,9 +9,9 @@ RUN go mod download
 
 COPY . .
 
-RUN go build
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
 
-FROM golang:1.25
+FROM gcr.io/distroless/static-debian13
 
 WORKDIR /app
 

@@ -4,19 +4,19 @@ import (
 	"context"
 	"time"
 
-	"github.com/charmbracelet/log"
+	"charm.land/log/v2"
 
 	"mcstatus-exporter/internal/config"
 	"mcstatus-exporter/internal/ping"
 )
 
 type Producer struct {
-	Source        string
-	Interval      time.Duration
-	DrainPerTick  int
-	Store         *config.Store
-	Client        *Client
-	Spool         *Spool
+	Source       string
+	Interval     time.Duration
+	DrainPerTick int
+	Store        *config.Store
+	Client       *Client
+	Spool        *Spool
 }
 
 // Run blocks until ctx is cancelled. Each tick pings all enabled servers,
@@ -71,16 +71,7 @@ func (p *Producer) drain(ctx context.Context) {
 		log.Error("failed to list spool", "err", err.Error())
 		return
 	}
-	if len(paths) == 0 {
-		return
-	}
-
-	limit := p.DrainPerTick
-	if limit <= 0 || limit > len(paths) {
-		limit = len(paths)
-	}
-
-	for _, path := range paths[:limit] {
+	for _, path := range paths[:min(p.DrainPerTick, len(paths))] {
 		payload, err := p.Spool.Read(path)
 		if err != nil {
 			log.Error("failed to read spooled batch", "path", path, "err", err.Error())

@@ -275,6 +275,8 @@ java:
     address: "mcpvp.com"
   - name: "Play Hosting"
     address: "play.hosting"
+  - name: "EuropeMC"
+    address: "europemc.gg"
 bedrock:
   - name: "Mineville"
     address: "play.inpvp.net"
@@ -301,3 +303,5 @@ bedrock:
     address: "play.genwars.com"
   - name: "Treasure Hunt"
     address: "th.enchanted.gg"
+  - name: "Oneblock Online"
+    address: "play.oneblockonline.com"

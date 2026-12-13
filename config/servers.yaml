@@ -273,6 +273,8 @@ java:
     address: "play.spellbrook.gg"
   - name: "MCPVP"
     address: "mcpvp.com"
+  - name: "Play Hosting"
+    address: "play.hosting"
 bedrock:
   - name: "Mineville"
     address: "play.inpvp.net"

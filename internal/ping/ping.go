@@ -1,7 +1,12 @@
 package ping
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"sync"
@@ -9,7 +14,9 @@ import (
 
 	"charm.land/log/v2"
 	"github.com/jamesog/iptoasn"
+	"github.com/mcstatus-io/mcutil/v4/proto"
 	"github.com/mcstatus-io/mcutil/v4/status"
+	"github.com/mcstatus-io/mcutil/v4/util"
 	gocache "github.com/patrickmn/go-cache"
 
 	"mcstatus-exporter/internal/config"
@@ -48,6 +55,79 @@ func lookupASN(ip net.IP) iptoasn.IP {
 	return result
 }
 
+func resolveJavaSRV(hostname string) (string, uint16) {
+	if net.ParseIP(hostname) != nil {
+		return hostname, util.DefaultJavaPort
+	}
+	record, err := util.LookupSRV(hostname)
+	if err != nil || record == nil {
+		return hostname, util.DefaultJavaPort
+	}
+	return record.Target, record.Port
+}
+
+func writePacket(w io.Writer, packet *bytes.Buffer) error {
+	if err := proto.WriteVarInt(int32(packet.Len()), w); err != nil {
+		return err
+	}
+	_, err := packet.WriteTo(w)
+	return err
+}
+
+// Hand-rolled instead of status.Modern, which fails the whole ping when it cannot parse the MOTD.
+// https://minecraft.wiki/w/Java_Edition_protocol/Server_List_Ping
+func javaPlayerCount(ctx context.Context, hostname string, port uint16) (*int64, error) {
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(hostname, strconv.Itoa(int(port))))
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+
+	handshake := &bytes.Buffer{}
+	proto.WriteVarInt(0x00, handshake)
+	proto.WriteVarInt(-1, handshake)
+	proto.WriteString(hostname, handshake)
+	binary.Write(handshake, binary.BigEndian, port)
+	proto.WriteVarInt(1, handshake)
+	if err := writePacket(conn, handshake); err != nil {
+		return nil, err
+	}
+	if err := writePacket(conn, bytes.NewBuffer([]byte{0x00})); err != nil {
+		return nil, err
+	}
+
+	reader := io.LimitReader(conn, 1<<20)
+	if _, err := proto.ReadVarInt(reader); err != nil {
+		return nil, err
+	}
+	packetID, err := proto.ReadVarInt(reader)
+	if err != nil {
+		return nil, err
+	}
+	if packetID != 0x00 {
+		return nil, fmt.Errorf("unexpected status packet id 0x%02X", packetID)
+	}
+	data, err := proto.ReadString(reader)
+	if err != nil {
+		return nil, err
+	}
+
+	var statusResponse struct {
+		Players struct {
+			Online *int64 `json:"online"`
+		} `json:"players"`
+	}
+	if err := json.Unmarshal(data, &statusResponse); err != nil {
+		return nil, err
+	}
+	return statusResponse.Players.Online, nil
+}
+
 func queryOne(edition, name, queryHostname string) *Result {
 	executionTimer := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
@@ -58,15 +138,14 @@ func queryOne(edition, name, queryHostname string) *Result {
 
 	switch edition {
 	case EditionJava:
-		response, err := status.Modern(ctx, queryHostname, 25565)
+		connectHostname, connectPort := resolveJavaSRV(queryHostname)
+		online, err := javaPlayerCount(ctx, connectHostname, connectPort)
 		if err != nil {
 			log.Error("failed to get response: "+err.Error(), "edition", edition, "hostname", queryHostname)
 			return nil
 		}
-		playercount = response.Players.Online
-		if response.SRVRecord != nil {
-			resolvedHostname = response.SRVRecord.Host
-		}
+		playercount = online
+		resolvedHostname = connectHostname
 	case EditionBedrock:
 		response, err := status.Bedrock(ctx, queryHostname, 19132)
 		if err != nil {
